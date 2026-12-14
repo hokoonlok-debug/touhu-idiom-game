@@ -26,12 +26,13 @@
   const W = 1920;
   const H = 1080;
 
-  // 物理與手投發射參數
-  const GRAVITY = 1150;
-  const V_MIN = 480;
-  const V_MAX = 1520;
-  const MIN_DRAG = 26;
-  const MAX_DRAG = 240;
+  // 物理與手投發射參數（平滑手感，易於掌握仰角與力度）
+  const GRAVITY = 1050;
+  const V_MIN = 450;
+  const V_MAX = 1480;
+  const MIN_DRAG = 24;
+  const MAX_DRAG = 260;
+  const MAX_ARROWS = 5;
 
   // 左側真道學生投壺人物位置（3:4 比例，雙腳自然踏於青石板地面）
   const THROWER_W = 435;
@@ -225,7 +226,7 @@
     setupQuestion(question, questionIndex) {
       this.question = question;
       this.questionIndex = questionIndex;
-      this.arrowsLeft = 3;
+      this.arrowsLeft = MAX_ARROWS;
       this.phase = 'ready';
       this.phaseTimer = 0;
       this.arrow = null;
@@ -236,28 +237,28 @@
       this.kb.charging = false;
       this.sceneTime = 0;
 
-      // 風力設定
+      // 風力設定（第 1–2 題無風＋完整落點輔助；第 3 題起加入柔和順逆風）
       if (questionIndex < 2) {
         this.windAx = 0;
-        this.windLabel = '無風';
+        this.windLabel = '無風・新手輔助';
       } else {
         const dir = Math.random() < 0.5 ? 1 : -1;
         const strength = questionIndex === 2
-          ? 135 + Math.random() * 75
-          : 175 + Math.random() * 105;
+          ? 105 + Math.random() * 60
+          : 135 + Math.random() * 75;
         this.windAx = Math.round(dir * strength);
         const absW = Math.abs(this.windAx);
         if (dir > 0) {
-          this.windLabel = absW > 220 ? '順風 →→' : '微風 →';
+          this.windLabel = absW > 180 ? '順風 →→' : '微風 →';
         } else {
-          this.windLabel = absW > 220 ? '←← 強逆風' : '← 逆風';
+          this.windLabel = absW > 180 ? '←← 逆風' : '← 微逆風';
         }
       }
 
       // 銅壺橫移設定（第 4–5 題）
       this.potsMoving = questionIndex >= 3;
-      this.potMoveSpeed = questionIndex === 3 ? 1.05 : 1.38;
-      this.potMoveAmp = questionIndex === 3 ? 42 : 52;
+      this.potMoveSpeed = questionIndex === 3 ? 0.92 : 1.18;
+      this.potMoveAmp = questionIndex === 3 ? 36 : 44;
 
       // 初始化三個青銅投壺
       const opts = question.shuffledOptions || question.options;
@@ -595,23 +596,30 @@
         const tipX = a.x + Math.cos(a.angle) * ARROW_TIP_OFFSET;
         const tipY = a.y + Math.sin(a.angle) * ARROW_TIP_OFFSET;
 
-        // 逐壺偵測：壺口投入 → 壺沿碰撞 → 壺身碰撞
+        // 逐壺偵測：壺口投入 → 壺沿碰撞 → 壺身碰撞（第 1–2 題放寬壺口判定，降低新手投射難度）
+        const isBeginnerStage = this.questionIndex < 2;
+        const mouthCaptureRadius = isBeginnerStage ? 64 : this.questionIndex === 2 ? 50 : 46;
+        const rimBounceRadius = mouthCaptureRadius + 16;
+        const minVy = isBeginnerStage ? -25 : 10;
+        const yPadTop = isBeginnerStage ? 26 : 16;
+        const yPadBottom = isBeginnerStage ? 44 : 32;
+
         for (const pot of this.pots) {
           const mouth = this.getPotMouth(pot);
 
-          // 1. 判斷箭尖是否向下穿過壺口平面
-          if (a.vy > 15 && prevTipY <= mouth.y + 30 && tipY >= mouth.y - 14) {
+          // 1. 判斷箭尖是否穿過壺口平面
+          if (a.vy > minVy && prevTipY <= mouth.y + yPadBottom && tipY >= mouth.y - yPadTop) {
             // 線性插值求箭尖穿過 mouth.y 時的精確水平位置，避免高速穿透
             const denom = tipY - prevTipY || 1;
             const frac = clamp((mouth.y - prevTipY) / denom, 0, 1);
             const crossX = prevTipX + (tipX - prevTipX) * frac;
             const dx = Math.abs(crossX - mouth.x);
 
-            if (dx <= 43) {
+            if (dx <= mouthCaptureRadius) {
               this.handlePotEntry(pot, a);
               return;
             }
-            if (dx <= 62) {
+            if (dx <= rimBounceRadius) {
               // 擦碰青銅壺沿彈開
               this.handleRimBounce(pot, a, crossX, mouth.y);
               return;
@@ -619,8 +627,8 @@
           }
 
           // 2. 撞擊壺身兩側青銅壁
-          if (tipY > mouth.y + 24 && tipY < pot.baseY - 12) {
-            const bodyHalfW = tipY > mouth.y + 110 ? 54 : 38;
+          if (tipY > mouth.y + yPadBottom && tipY < pot.baseY - 12) {
+            const bodyHalfW = tipY > mouth.y + 110 ? 52 : 36;
             if (Math.abs(tipX - pot.x) <= bodyHalfW) {
               this.handleRimBounce(pot, a, tipX, tipY);
               return;
@@ -675,14 +683,13 @@
     handlePotEntry(pot, a) {
       const mouth = this.getPotMouth(pot);
       if (pot.isCorrect) {
-        // 命中正確成語壺！
-        const shotNumber = 3 - this.arrowsLeft; // 1, 2, or 3
-        const points = shotNumber === 1 ? 150 : shotNumber === 2 ? 120 : 100;
-        const title = shotNumber === 1
-          ? `一發入壺！+${points}`
-          : shotNumber === 2
-            ? `妙手入壺！+${points}`
-            : `壓軸入壺！+${points}`;
+        // 命中正確成語壺！（每題 5 支箭計分階梯）
+        const shotNumber = MAX_ARROWS - this.arrowsLeft; // 1..5
+        const scoreTable = [150, 130, 115, 105, 100];
+        const titleTable = ['一發入壺！', '妙手入壺！', '穩健入壺！', '再接再厲！', '壓軸入壺！'];
+        const idx = clamp(shotNumber - 1, 0, scoreTable.length - 1);
+        const points = scoreTable[idx];
+        const title = `${titleTable[idx]}+${points}`;
 
         a.state = 'in_pot';
         a.targetPot = pot;
@@ -1115,39 +1122,99 @@
 
     drawTrajectoryPreview(ctx, angle, power) {
       const speed = V_MIN + power * (V_MAX - V_MIN);
-      const vx = Math.cos(angle) * speed;
-      const vy = Math.sin(angle) * speed;
-      const dots = 19;
-      const maxT = 0.78;
+      const vx0 = Math.cos(angle) * speed;
+      const vy0 = Math.sin(angle) * speed;
+
+      // 依題數漸進調整拋物線輔助長度：
+      // 第 1–2 題：完整顯示箭尖落至壺口高度（y ≈ 512）的軌跡與落點準星，方便掌握角度與力度
+      // 第 3 題：顯示約 75% 彈道；第 4–5 題：顯示約 62% 彈道
+      const isBeginner = this.questionIndex < 2;
+      const potMouthLineY = 514;
+      const stepDt = 0.045;
+      const fullPts = [];
+
+      for (let step = 1; step <= 60; step++) {
+        const t = step * stepDt;
+        const cx = LAUNCH_ORIGIN_X + vx0 * t + 0.5 * this.windAx * t * t;
+        const cy = LAUNCH_ORIGIN_Y + vy0 * t + 0.5 * GRAVITY * t * t;
+        const curVx = vx0 + this.windAx * t;
+        const curVy = vy0 + GRAVITY * t;
+        const curAng = Math.atan2(curVy, curVx);
+        const tipX = cx + Math.cos(curAng) * ARROW_TIP_OFFSET;
+        const tipY = cy + Math.sin(curAng) * ARROW_TIP_OFFSET;
+
+        fullPts.push({ x: tipX, y: tipY, vy: curVy });
+
+        // 到達壺口平面下方或地板時停止追蹤
+        if ((curVy > 0 && tipY >= potMouthLineY) || tipY > 860 || tipX > W - 40) {
+          break;
+        }
+      }
+
+      if (fullPts.length === 0) return;
+
+      const visibleRatio = isBeginner ? 1.0 : this.questionIndex === 2 ? 0.75 : 0.62;
+      const visibleCount = Math.max(8, Math.round(fullPts.length * visibleRatio));
+      const pts = fullPts.slice(0, visibleCount);
 
       ctx.save();
-      let lastX = LAUNCH_ORIGIN_X;
-      let lastY = LAUNCH_ORIGIN_Y;
-      for (let i = 1; i <= dots; i++) {
-        const t = (i / dots) * maxT;
-        const px = LAUNCH_ORIGIN_X + vx * t + 0.5 * this.windAx * t * t;
-        const py = LAUNCH_ORIGIN_Y + vy * t + 0.5 * GRAVITY * t * t;
-        if (py > 890) break;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const ratio = i / Math.max(1, pts.length - 1);
+        const fade = isBeginner
+          ? Math.max(0.42, 1 - ratio * 0.48)
+          : Math.max(0.14, 1 - ratio * 0.85);
+        const radius = isBeginner
+          ? 7.2 - ratio * 2.1
+          : 7.0 - ratio * 3.0;
 
-        const fade = Math.max(0.12, 1 - i / (dots + 2));
-        const radius = 7.2 - (i / dots) * 3.1;
-        ctx.fillStyle = `rgba(255, 240, 178, ${fade * 0.92})`;
+        ctx.fillStyle = `rgba(255, 242, 182, ${fade * 0.94})`;
         ctx.shadowColor = 'rgba(255, 198, 66, 0.85)';
         ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.fill();
-        lastX = px;
-        lastY = py;
       }
 
-      // 拋物線末端淡淡光環
-      const ringPulse = 16 + Math.sin(this.sceneTime * 8) * 3.5;
-      ctx.strokeStyle = 'rgba(255, 232, 148, 0.52)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(lastX, lastY, ringPulse, 0, Math.PI * 2);
-      ctx.stroke();
+      const endPt = pts[pts.length - 1];
+
+      if (isBeginner) {
+        // 第 1–2 題：判斷落點是否已對準任一青銅投壺壺口
+        let aimedPot = null;
+        for (const pot of this.pots) {
+          const mouth = this.getPotMouth(pot);
+          if (Math.abs(endPt.x - mouth.x) <= 64 && Math.abs(endPt.y - mouth.y) <= 55) {
+            aimedPot = pot;
+            break;
+          }
+        }
+
+        const pulse = 0.5 + 0.5 * Math.sin(this.sceneTime * 9);
+        const targetX = aimedPot ? this.getPotMouth(aimedPot).x : endPt.x;
+        const targetY = aimedPot ? this.getPotMouth(aimedPot).y : endPt.y;
+
+        // 清楚的落點準星雙環（對準壺口時亮起金綠提示環）
+        ctx.shadowColor = aimedPot ? 'rgba(130, 255, 175, 0.9)' : 'rgba(255, 214, 96, 0.85)';
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = aimedPot ? 'rgba(154, 255, 186, 0.95)' : 'rgba(255, 236, 158, 0.85)';
+        ctx.lineWidth = aimedPot ? 4.2 : 3.2;
+        ctx.beginPath();
+        ctx.ellipse(targetX, targetY, (aimedPot ? 38 : 26) + pulse * 5, (aimedPot ? 16 : 12) + pulse * 2.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = aimedPot ? 'rgba(176, 255, 200, 0.95)' : 'rgba(255, 240, 175, 0.85)';
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, aimedPot ? 6.5 : 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 第 3–5 題：保留簡約末端淡金光環
+        const ringPulse = 16 + Math.sin(this.sceneTime * 8) * 3.5;
+        ctx.strokeStyle = 'rgba(255, 232, 148, 0.52)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, ringPulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 

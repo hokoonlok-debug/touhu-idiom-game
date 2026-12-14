@@ -419,7 +419,7 @@
     updateArrowsUI(arrowsLeft) {
       this.els.hudArrowsCount.textContent = String(arrowsLeft);
       const pips = [];
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         const spent = i >= arrowsLeft ? ' is-spent' : '';
         pips.push(`<span class="arrow-pip${spent}"></span>`);
       }
